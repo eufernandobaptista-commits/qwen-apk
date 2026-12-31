@@ -7,7 +7,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: ggml-org/llama.cpp }
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
+        with: { distribution: temurin, java-version: 21 }
       - name: Montar e compilar
         run: |
           cd examples/llama.android
@@ -17,9 +17,18 @@ jobs:
           printf '\norg.gradle.jvmargs=-Xmx6g\n' >> gradle.properties
           cat > app/src/main/java/com/example/llama/MainActivity.kt <<'FIM'
           package com.example.llama
+          import android.content.res.Configuration
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
           import android.os.Bundle
+          import android.os.SystemClock
+          import android.view.Gravity
           import android.widget.*
           import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.view.ViewCompat
+          import androidx.core.view.WindowCompat
+          import androidx.core.view.WindowInsetsCompat
           import androidx.lifecycle.lifecycleScope
           import com.arm.aichat.AiChat
           import com.arm.aichat.InferenceEngine
@@ -30,17 +39,68 @@ jobs:
           import java.io.File
 
           class MainActivity : AppCompatActivity() {
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+              private fun forma(cor: Int) = GradientDrawable().apply { setColor(cor); cornerRadius = dp(22).toFloat() }
+
               override fun onCreate(s: Bundle?) {
                   super.onCreate(s)
-                  val tela = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
-                  val chat = TextView(this).apply { textSize = 17f; text = "Carregando o Qwen...\n" }
-                  val rolagem = ScrollView(this).apply { addView(chat) }
-                  val campo = EditText(this).apply { hint = "Pergunte algo" }
-                  val botao = Button(this).apply { text = "Enviar"; isEnabled = false }
-                  tela.addView(rolagem, LinearLayout.LayoutParams(-1, 0, 1f))
-                  tela.addView(campo)
-                  tela.addView(botao)
+                  supportActionBar?.hide()
+                  val escuro = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+                  val fundo = if (escuro) Color.BLACK else Color.WHITE
+                  val cinza = Color.parseColor(if (escuro) "#1C1C1E" else "#E9E9EB")
+                  val letra = if (escuro) Color.WHITE else Color.BLACK
+                  val azul = Color.parseColor("#007AFF")
+
+                  val titulo = TextView(this).apply { text = "Qwen"; textSize = 32f; typeface = Typeface.DEFAULT_BOLD; setTextColor(letra) }
+                  val status = TextView(this).apply { text = "Carregando..."; textSize = 13f; setTextColor(Color.GRAY) }
+                  val lista = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  val rolagem = ScrollView(this).apply { addView(lista); isVerticalScrollBarEnabled = false }
+                  val campo = EditText(this).apply {
+                      hint = "Mensagem"; textSize = 17f; maxLines = 4
+                      setTextColor(letra); setHintTextColor(Color.GRAY)
+                      background = forma(cinza); setPadding(dp(18), dp(11), dp(18), dp(11))
+                  }
+                  val enviar = TextView(this).apply {
+                      text = "↑"; textSize = 24f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+                      background = forma(azul); isEnabled = false; alpha = 0.4f
+                  }
+                  val barra = LinearLayout(this).apply { gravity = Gravity.BOTTOM }
+                  barra.addView(campo, LinearLayout.LayoutParams(0, -2, 1f))
+                  barra.addView(enviar, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(8) })
+
+                  val tela = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(fundo) }
+                  val corpo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(10)) }
+                  corpo.addView(titulo)
+                  corpo.addView(status)
+                  corpo.addView(rolagem, LinearLayout.LayoutParams(-1, 0, 1f))
+                  corpo.addView(barra)
+                  tela.addView(corpo, LinearLayout.LayoutParams(-1, -1))
                   setContentView(tela)
+                  WindowCompat.getInsetsController(window, tela).isAppearanceLightStatusBars = !escuro
+                  ViewCompat.setOnApplyWindowInsetsListener(tela) { v, i ->
+                      val b = i.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+                      v.setPadding(b.left, b.top, b.right, b.bottom)
+                      i
+                  }
+
+                  fun descer() = rolagem.post { rolagem.smoothScrollTo(0, lista.height) }
+                  fun bolha(msg: String, minha: Boolean): TextView {
+                      val t = TextView(this).apply {
+                          text = msg; textSize = 17f
+                          setTextColor(if (minha) Color.WHITE else letra)
+                          background = forma(if (minha) azul else cinza)
+                          setPadding(dp(15), dp(10), dp(15), dp(10))
+                          maxWidth = (resources.displayMetrics.widthPixels * 0.8).toInt()
+                      }
+                      lista.addView(t, LinearLayout.LayoutParams(-2, -2).apply {
+                          gravity = if (minha) Gravity.END else Gravity.START
+                          topMargin = dp(8); bottomMargin = dp(2)
+                      })
+                      descer()
+                      return t
+                  }
+                  fun liberar(sim: Boolean) { enviar.isEnabled = sim; enviar.alpha = if (sim) 1f else 0.4f }
+
                   val ia = AiChat.getInferenceEngine(applicationContext)
                   lifecycleScope.launch {
                       try {
@@ -48,34 +108,49 @@ jobs:
                           withContext(Dispatchers.IO) {
                               if (!modelo.exists()) {
                                   val tmp = File(filesDir, "tmp")
-                                  assets.open("qwen.gguf").use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                                  assets.open("qwen.gguf").use { e -> tmp.outputStream().use { e.copyTo(it) } }
                                   tmp.renameTo(modelo)
                               }
                           }
                           ia.state.first { it is InferenceEngine.State.Initialized }
                           ia.loadModel(modelo.absolutePath)
-                          chat.append("Pronto!\n\n")
-                          botao.isEnabled = true
-                      } catch (e: Exception) { chat.append("Erro: $e\n") }
+                          status.text = "● No aparelho, sem internet"
+                          liberar(true)
+                      } catch (e: Exception) { status.text = "Erro: $e" }
                   }
-                  botao.setOnClickListener {
-                      val p = campo.text.toString()
-                      if (p.isBlank()) return@setOnClickListener
+                  enviar.setOnClickListener {
+                      val p = campo.text.toString().trim()
+                      if (p.isEmpty()) return@setOnClickListener
                       campo.setText("")
-                      botao.isEnabled = false
-                      chat.append("Você: $p\nQwen: ")
+                      liberar(false)
+                      bolha(p, true)
+                      val resposta = bolha("…", false)
                       lifecycleScope.launch {
+                          val texto = StringBuilder()
+                          var ultimo = 0L
                           try {
-                              ia.sendUserPrompt(p, 512).collect { chat.append(it); rolagem.fullScroll(ScrollView.FOCUS_DOWN) }
-                          } catch (e: Exception) { chat.append("Erro: $e") }
-                          chat.append("\n\n")
-                          botao.isEnabled = true
+                              ia.sendUserPrompt(p, 512).collect {
+                                  texto.append(it)
+                                  if (SystemClock.uptimeMillis() - ultimo > 60) {
+                                      ultimo = SystemClock.uptimeMillis()
+                                      resposta.text = texto
+                                      descer()
+                                  }
+                              }
+                              resposta.text = texto
+                          } catch (e: Exception) { resposta.text = "Erro: $e" }
+                          descer()
+                          liberar(true)
                       }
                   }
               }
           }
           FIM
           chmod +x gradlew
-          ./gradlew :app:assembleDebug
+          ./gradlew :app:assembleDebug > log.txt 2>&1 || {
+            { echo '```'; grep -E -A8 "^e: |error:|What went wrong" log.txt | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            tail -60 log.txt
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with: { name: qwen-apk, path: examples/llama.android/app/build/outputs/apk/debug/*.apk }
