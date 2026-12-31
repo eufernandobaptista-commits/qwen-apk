@@ -20,12 +20,11 @@ jobs:
           MAIN="$PWD/examples/llama.android/app/src/main/java/com/example/llama/MainActivity.kt"
           sed -n "/<<'FIM'/,/^ *FIM$/p" meu/.github/workflows/build.yml | sed '1d;$d;s/^          //' > "$MAIN"
           test -s "$MAIN"
-          sed -i 's|sendUserPrompt(p, 512)|sendUserPrompt("$p /no_think", 512)|' "$MAIN"
           sed -i 's|resposta.text = texto$|resposta.text = texto.toString().replace(Regex("(?s)<think>.*?</think>"), "").trim()|' "$MAIN"
 
           cd examples/llama.android
           mkdir -p app/src/main/assets
-          curl -fL -o app/src/main/assets/qwen.gguf https://huggingface.co/bartowski/Qwen_Qwen3-0.6B-GGUF/resolve/main/Qwen_Qwen3-0.6B-Q4_K_M.gguf
+          curl -fL -o app/src/main/assets/qwen.gguf https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf
           echo 'android { androidResources { noCompress += "gguf" } }' >> app/build.gradle.kts
           echo 'android { defaultConfig { ndk { abiFilters.clear(); abiFilters += "armeabi-v7a" } } }' >> app/build.gradle.kts
           cat >> lib/build.gradle.kts <<'EOF'
@@ -50,4 +49,4 @@ jobs:
             exit 1
           }
       - uses: actions/upload-artifact@v4
-        with: { name: qwen-apk-32bits, path: examples/llama.android/app/build/outputs/apk/debug/*.apk }
+        with: { name: qwen35-apk-32bits, path: examples/llama.android/app/build/outputs/apk/debug/*.apk }
