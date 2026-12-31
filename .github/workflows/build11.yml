@@ -1,0 +1,37 @@
+name: APK Qwen Android 11
+on: [push, workflow_dispatch]
+jobs:
+  apk11:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: ggml-org/llama.cpp }
+      - uses: actions/checkout@v4
+        with: { path: meu }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Instalar NDK e CMake
+        run: |
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK" --licenses > /dev/null || true
+          "$SDK" "ndk;29.0.13113456" "cmake;3.31.6"
+      - name: Montar e compilar
+        run: |
+          MAIN="$PWD/examples/llama.android/app/src/main/java/com/example/llama/MainActivity.kt"
+          sed -n "/<<'FIM'/,/^ *FIM$/p" meu/.github/workflows/build.yml | sed '1d;$d;s/^          //' > "$MAIN"
+          test -s "$MAIN"
+          cd examples/llama.android
+          mkdir -p app/src/main/assets
+          curl -fL -o app/src/main/assets/qwen.gguf https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf
+          echo 'android { androidResources { noCompress += "gguf" } }' >> app/build.gradle.kts
+          echo 'android { defaultConfig { minSdk = 30 } }' >> app/build.gradle.kts
+          echo 'android { defaultConfig { minSdk = 30 } }' >> lib/build.gradle.kts
+          printf '\norg.gradle.jvmargs=-Xmx6g\n' >> gradle.properties
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug > log.txt 2>&1 || {
+            { echo '```'; grep -E -A8 "^e: |error:|CMake Error|What went wrong" log.txt | head -80; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            tail -60 log.txt
+            exit 1
+          }
+      - uses: actions/upload-artifact@v4
+        with: { name: qwen-apk-android11, path: examples/llama.android/app/build/outputs/apk/debug/*.apk }
