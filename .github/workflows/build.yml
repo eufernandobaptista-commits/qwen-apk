@@ -1,0 +1,81 @@
+name: APK Qwen
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: ggml-org/llama.cpp }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Montar e compilar
+        run: |
+          cd examples/llama.android
+          mkdir -p app/src/main/assets
+          curl -fL -o app/src/main/assets/qwen.gguf https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf
+          echo 'android { androidResources { noCompress += "gguf" } }' >> app/build.gradle.kts
+          printf '\norg.gradle.jvmargs=-Xmx6g\n' >> gradle.properties
+          cat > app/src/main/java/com/example/llama/MainActivity.kt <<'FIM'
+          package com.example.llama
+          import android.os.Bundle
+          import android.widget.*
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.lifecycle.lifecycleScope
+          import com.arm.aichat.AiChat
+          import com.arm.aichat.InferenceEngine
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.flow.first
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import java.io.File
+
+          class MainActivity : AppCompatActivity() {
+              override fun onCreate(s: Bundle?) {
+                  super.onCreate(s)
+                  val tela = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
+                  val chat = TextView(this).apply { textSize = 17f; text = "Carregando o Qwen...\n" }
+                  val rolagem = ScrollView(this).apply { addView(chat) }
+                  val campo = EditText(this).apply { hint = "Pergunte algo" }
+                  val botao = Button(this).apply { text = "Enviar"; isEnabled = false }
+                  tela.addView(rolagem, LinearLayout.LayoutParams(-1, 0, 1f))
+                  tela.addView(campo)
+                  tela.addView(botao)
+                  setContentView(tela)
+                  val ia = AiChat.getInferenceEngine(applicationContext)
+                  lifecycleScope.launch {
+                      try {
+                          val modelo = File(filesDir, "qwen.gguf")
+                          withContext(Dispatchers.IO) {
+                              if (!modelo.exists()) {
+                                  val tmp = File(filesDir, "tmp")
+                                  assets.open("qwen.gguf").use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                                  tmp.renameTo(modelo)
+                              }
+                          }
+                          ia.state.first { it is InferenceEngine.State.Initialized }
+                          ia.loadModel(modelo.absolutePath)
+                          chat.append("Pronto!\n\n")
+                          botao.isEnabled = true
+                      } catch (e: Exception) { chat.append("Erro: $e\n") }
+                  }
+                  botao.setOnClickListener {
+                      val p = campo.text.toString()
+                      if (p.isBlank()) return@setOnClickListener
+                      campo.setText("")
+                      botao.isEnabled = false
+                      chat.append("Você: $p\nQwen: ")
+                      lifecycleScope.launch {
+                          try {
+                              ia.sendUserPrompt(p, 512).collect { chat.append(it); rolagem.fullScroll(ScrollView.FOCUS_DOWN) }
+                          } catch (e: Exception) { chat.append("Erro: $e") }
+                          chat.append("\n\n")
+                          botao.isEnabled = true
+                      }
+                  }
+              }
+          }
+          FIM
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: qwen-apk, path: examples/llama.android/app/build/outputs/apk/debug/*.apk }
