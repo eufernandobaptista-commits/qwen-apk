@@ -1,0 +1,53 @@
+name: APK Qwen 32 bits
+on: [push, workflow_dispatch]
+jobs:
+  apk32:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: ggml-org/llama.cpp }
+      - uses: actions/checkout@v4
+        with: { path: meu }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Instalar NDK e CMake
+        run: |
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK" --licenses > /dev/null || true
+          "$SDK" "ndk;29.0.13113456" "cmake;3.31.6"
+      - name: Montar e compilar
+        run: |
+          MAIN="$PWD/examples/llama.android/app/src/main/java/com/example/llama/MainActivity.kt"
+          sed -n "/<<'FIM'/,/^ *FIM$/p" meu/.github/workflows/build.yml | sed '1d;$d;s/^          //' > "$MAIN"
+          test -s "$MAIN"
+          sed -i 's|sendUserPrompt(p, 512)|sendUserPrompt("$p /no_think", 512)|' "$MAIN"
+          sed -i 's|resposta.text = texto$|resposta.text = texto.toString().replace(Regex("(?s)<think>.*?</think>"), "").trim()|' "$MAIN"
+
+          cd examples/llama.android
+          mkdir -p app/src/main/assets
+          curl -fL -o app/src/main/assets/qwen.gguf https://huggingface.co/bartowski/Qwen_Qwen3-0.6B-GGUF/resolve/main/Qwen_Qwen3-0.6B-Q4_K_M.gguf
+          echo 'android { androidResources { noCompress += "gguf" } }' >> app/build.gradle.kts
+          echo 'android { defaultConfig { ndk { abiFilters.clear(); abiFilters += "armeabi-v7a" } } }' >> app/build.gradle.kts
+          cat >> lib/build.gradle.kts <<'EOF'
+          android {
+              defaultConfig {
+                  ndk { abiFilters.clear(); abiFilters += "armeabi-v7a" }
+                  externalNativeBuild { cmake {
+                      arguments += listOf("-DGGML_BACKEND_DL=OFF", "-DGGML_CPU_ALL_VARIANTS=OFF", "-DGGML_LLAMAFILE=OFF", "-DGGML_CPU_KLEIDIAI=OFF", "-DGGML_OPENMP=OFF", "-DGGML_NATIVE=OFF")
+                      cFlags += "-mfpu=neon-vfpv4"
+                      cppFlags += "-mfpu=neon-vfpv4"
+                  } }
+              }
+          }
+          EOF
+          sed -i 's/message(FATAL_ERROR "Unsupported ABI/message(STATUS "ABI/' lib/src/main/cpp/CMakeLists.txt
+          sed -i -E 's/(DEFAULT_CONTEXT_SIZE *= *)[0-9]+/\12048/' lib/src/main/cpp/ai_chat.cpp
+          printf '\norg.gradle.jvmargs=-Xmx6g\n' >> gradle.properties
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug > log.txt 2>&1 || {
+            { echo '```'; grep -E -A8 "^e: |error:|CMake Error|What went wrong" log.txt | head -80; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            tail -60 log.txt
+            exit 1
+          }
+      - uses: actions/upload-artifact@v4
+        with: { name: qwen-apk-32bits, path: examples/llama.android/app/build/outputs/apk/debug/*.apk }
